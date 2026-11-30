@@ -1,18 +1,6 @@
 import { realpathSync, statSync, writeSync } from "node:fs"
 import { isAbsolute } from "node:path"
 
-const TAKE_OVER_DEFERRED_EXIT = "omp-exit-command:take-over-deferred-exit"
-const FRESH_LAUNCH = "omp-instance-control:fresh-launch:"
-const CHECKOUT_PENDING = "A checkout switch is already in progress. Do not replace it with another exit request."
-
-// Allow ordinary spaces, but not hidden text, bidi overrides, or invalid filename encodings.
-const UNSAFE_DISPLAY = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\uFFFD]/u
-
-// Suggestions may contain line feeds and tabs, but no other control characters.
-const TERMINAL_CONTROLS = /(?![\n\t])\p{Cc}/u
-
-const EXIT_REFUSED = "OMP is staying open. Do not retry with exit_after_response in this turn."
-
 export function aiExitExtension(pi) {
   pi.setLabel("AI Exit Detection")
 
@@ -373,6 +361,18 @@ export function aiExitExtension(pi) {
     })
   })
 }
+
+const TAKE_OVER_DEFERRED_EXIT = "omp-exit-command:take-over-deferred-exit"
+const FRESH_LAUNCH = "omp-instance-control:fresh-launch:"
+const CHECKOUT_PENDING = "A checkout switch is already in progress. Do not replace it with another exit request."
+
+// Allow ordinary spaces, but not hidden text, bidi overrides, or invalid filename encodings.
+const UNSAFE_DISPLAY = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\uFFFD]/u
+
+// Suggestions may contain line feeds and tabs, but no other control characters.
+const TERMINAL_CONTROLS = /(?![\n\t])\p{Cc}/u
+
+const EXIT_REFUSED = "OMP is staying open. Do not retry with exit_after_response in this turn."
 
 function isMainTerminal(ctx) {
   return ctx.mode === "tui" && ctx.agent?.kind === "main"

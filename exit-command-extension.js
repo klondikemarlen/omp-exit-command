@@ -1,35 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-const EXIT_DIRECTIVE = "(?:please\\s+)?(?:exit(?:\\s+after\\s+this(?:\\s+now)?)?|quit)"
-const CONVERSATIONAL_EXIT_COMMANDS = [
-  "farewell",
-  "bye(?:\\s+for\\s+now)?",
-  "see\\s+you(?:\\s+(?:later|soon|around))?",
-  "catch\\s+you\\s+later",
-  "talk\\s+to\\s+you\\s+later",
-  "take\\s+care",
-  "until\\s+next\\s+time",
-  "have\\s+a\\s+(?:good|great)\\s+(?:day|night)",
-]
-const CONVERSATIONAL_EXIT_DIRECTIVE =
-  `(?:(?:thanks|thank\\s+you|sounds\\s+good)(?:\\s*[,!?]\\s*|\\s+and\\s+|\\s+))?(?:${CONVERSATIONAL_EXIT_COMMANDS.join("|")})`
-const EXIT_COMMAND_PATTERN = new RegExp(
-  `^(?:${EXIT_DIRECTIVE}|${CONVERSATIONAL_EXIT_DIRECTIVE})[.!?]*$`,
-  "i"
-)
-
-// Keep separator whitespace outside a prompt capture ending in a non-whitespace character.
-// Overlapping whitespace captures can block the input hook on large pasted prompts.
-const PROMPT_EXIT_PATTERNS = [EXIT_DIRECTIVE, CONVERSATIONAL_EXIT_DIRECTIVE].flatMap(
-  (directive) => [
-    new RegExp(`^(.*?\\S)\\s*[,;]\\s*${directive}[.!?]*$`, "is"),
-    new RegExp(`^(.+?)[.!?]\\s+${directive}[.!?]*$`, "is"),
-    new RegExp(`^(.*?\\S)\\s+(?:and\\s+)?then\\s+${directive}[.!?]*$`, "is"),
-    new RegExp(`^(.*?\\S)\\s+and\\s+${directive}[.!?]*$`, "is"),
-  ]
-)
-
 export function exitCommandExtension(pi) {
   pi.setLabel("Exit Command")
 
@@ -100,6 +71,35 @@ export function exitCommandExtension(pi) {
     ctx.shutdown()
   })
 }
+
+const EXIT_DIRECTIVE = "(?:please\\s+)?(?:exit(?:\\s+after\\s+this(?:\\s+now)?)?|quit)"
+const CONVERSATIONAL_EXIT_COMMANDS = [
+  "farewell",
+  "bye(?:\\s+for\\s+now)?",
+  "see\\s+you(?:\\s+(?:later|soon|around))?",
+  "catch\\s+you\\s+later",
+  "talk\\s+to\\s+you\\s+later",
+  "take\\s+care",
+  "until\\s+next\\s+time",
+  "have\\s+a\\s+(?:good|great)\\s+(?:day|night)",
+]
+const CONVERSATIONAL_EXIT_DIRECTIVE =
+  `(?:(?:thanks|thank\\s+you|sounds\\s+good)(?:\\s*[,!?]\\s*|\\s+and\\s+|\\s+))?(?:${CONVERSATIONAL_EXIT_COMMANDS.join("|")})`
+const EXIT_COMMAND_PATTERN = new RegExp(
+  `^(?:${EXIT_DIRECTIVE}|${CONVERSATIONAL_EXIT_DIRECTIVE})[.!?]*$`,
+  "i"
+)
+
+// Keep separator whitespace outside a prompt capture ending in a non-whitespace character.
+// Overlapping whitespace captures can block the input hook on large pasted prompts.
+const PROMPT_EXIT_PATTERNS = [EXIT_DIRECTIVE, CONVERSATIONAL_EXIT_DIRECTIVE].flatMap(
+  (directive) => [
+    new RegExp(`^(.*?\\S)\\s*[,;]\\s*${directive}[.!?]*$`, "is"),
+    new RegExp(`^(.+?)[.!?]\\s+${directive}[.!?]*$`, "is"),
+    new RegExp(`^(.*?\\S)\\s+(?:and\\s+)?then\\s+${directive}[.!?]*$`, "is"),
+    new RegExp(`^(.*?\\S)\\s+and\\s+${directive}[.!?]*$`, "is"),
+  ]
+)
 
 function isExitCommand(input) {
   return EXIT_COMMAND_PATTERN.test(input)
