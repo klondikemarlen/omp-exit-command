@@ -4,7 +4,7 @@ Oh My Pi plugin that exits the app when you type an explicit exit command or a s
 
 ## Install
 
-Install the OMP plugin from GitHub:
+With [Oh My Pi](https://github.com/can1357/oh-my-pi) installed, run:
 
 ```bash
 omp plugin install github:klondikemarlen/omp-exit-command
@@ -12,13 +12,7 @@ omp plugin install github:klondikemarlen/omp-exit-command
 
 `omp install github:klondikemarlen/omp-exit-command` also works; `omp plugin install` is clearer because this package ships an OMP runtime extension.
 
-Update an already-installed GitHub plugin with the same command:
-
-```bash
-omp plugin install github:klondikemarlen/omp-exit-command
-```
-
-Then start a new OMP process. `/reload-plugins` may retain modules already loaded by the current process.
+To update, run the same GitHub install command. Use `omp plugin list` to check the installed version, then start a new OMP process. `/reload-plugins` is not a substitute for restarting after an update. You do not need `ompi` for ordinary exit commands or AI-assisted exits.
 
 ## Local development install
 
@@ -31,7 +25,7 @@ npm test
 omp plugin link "$PWD"
 ```
 
-Start a new OMP process to exercise edits to `index.js`; `/reload-plugins` is not a fresh-process verification.
+Start a new OMP process to exercise local changes. Use the [explicit loading commands](/docs/workflows/verification-and-release.md#interactive-acceptance) to test the checkout without relying on plugin discovery.
 
 ## Release process
 
@@ -61,9 +55,9 @@ See the [verification and release workflow](/docs/workflows/verification-and-rel
 
 ## AI-assisted exit detection
 
-Model-assisted exit detection is enabled by default. It reuses OMP's active model; this plugin does not bundle a tokenizer or model.
+Model-assisted exit detection is enabled by default. It reuses OMP's active model; this plugin does not bundle a tokenizer or model. The same `ai-exit-detection` feature enables post-exit suggestions and approved checkout switches.
 
-To opt out, disable `ai-exit-detection`, then restart OMP or run `/reload-plugins`:
+Use `omp plugin features omp-exit-command` to see the feature state. To opt out, run the command below using the same OMP profile as your session, then start a new OMP process:
 
 ```bash
 omp plugin features omp-exit-command --disable ai-exit-detection
@@ -71,9 +65,7 @@ omp plugin features omp-exit-command --disable ai-exit-detection
 
 Replace `--disable` with `--enable` to restore model-assisted detection.
 
-When enabled, the plugin loads an `exit_after_response` tool. The assistant may call that tool when it decides the user clearly wants OMP to exit after the current response. Explicit `exit` / `quit` and the deterministic prompt-and-exit grammar remain active during this rollout.
-
-The tool description tells the assistant not to call it for instructions about exiting other programs, such as `tell me how to exit vim`.
+When enabled, the assistant can call `exit_after_response` when you ask to exit after the current reply, or `exit_with_follow_up` when you also ask what to do next. Asking how to exit another program, such as Vim, is not an exit request. Turning off the feature leaves standalone `exit` / `quit`, farewells, and deterministic prompt-and-exit commands active.
 
 ### Suggest a command for after exit
 
@@ -81,11 +73,15 @@ For example, ask: “Wrap up and exit, then suggest how I could list the branche
 
 ### Open a checkout after exit
 
-In a managed `ompi` session, ask “Wrap up and exit, then start `ompi` in my `omp-tab-tether` checkout.” Review the resolved directory and approve the switch. After the final reply and native teardown, the same terminal opens a **fresh conversation** there. Only the destination directory is passed to the launcher; no generated shell command is evaluated. The calling shell’s working directory does not change. The new session loads its normal extensions, so approve only a checkout you trust.
+Start an interactive `ompi` session with extensions enabled and `ai-exit-detection` on. Ask “Wrap up and exit, then start `ompi` in my `omp-tab-tether` checkout.” Review the resolved directory and approve the switch. After the final reply and native teardown, the same terminal opens a **fresh conversation** there. Only the destination directory is passed to the launcher; no generated shell command is evaluated. The calling shell’s working directory does not change. The new session loads its normal extensions, so approve only a checkout you trust.
 
 As specified in [the checkout-switch request](https://github.com/klondikemarlen/omp-exit-command/issues/42), an unclear next action is only a suggestion. A clear checkout switch that fails is different: you asked to open a particular directory, so OMP stays open rather than silently dropping that step.
 
-This requires a running launcher and adapter that support the [`ompi` fresh-launch contract](https://github.com/klondikemarlen/omp-instance-control/blob/b08cb2e68a4269d80021659e170fb26a63582a67/CONCEPTS.md). Cancelling, an invalid destination, or an unsupported launcher leaves the session open. Standalone `exit` still goes directly to native exit without consulting the agent.
+Checkout switching requires [OMP Instance Control 3.2.0 or newer](https://github.com/klondikemarlen/omp-instance-control/blob/b08cb2e68a4269d80021659e170fb26a63582a67/CHANGELOG.md#320---2026-11-27), including its launcher and bundled adapter. Installing the controller as an OMP plugin alone does not make a plain `omp` session managed. Cancelling, an invalid destination, or a launcher that refuses the switch leaves the session open. A new standalone `exit` still goes directly to native exit.
+
+If the launcher is missing or outdated, follow [OMP Instance Control's installation instructions](https://github.com/klondikemarlen/omp-instance-control#installation). In your shell, check `ompi control version` (plain `ompi --version` reports the OMP version). This checks what a new launch will use, not what your current session is running. If a compatible launcher is not yet available, keep working in the original session or open the destination manually in another terminal.
+
+If you upgraded while OMP was open, finish your work, exit normally with `/exit`, and wait for the shell prompt. Start `ompi` again from the original directory and profile, using the printed resume hint if you want to continue the saved conversation, then retry the switch. Reloading plugins cannot replace the running launcher.
 
 ## Maintainer knowledge base
 

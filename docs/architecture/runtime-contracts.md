@@ -8,14 +8,14 @@ Keep JavaScript ESM. The package has two small runtime entry points, no runtime 
 
 ## Runtime boundary
 
-The integration has been exercised on OMP 18.12.2; that is a verified baseline, not a claim about the earliest compatible release. Use OMP's public extension API rather than guessing older callback shapes:
+Use OMP's public extension API rather than guessing older callback shapes:
 
 - Input arrives as an `InputEvent`; read and trim `event.text`.
 - The active session ID is `ctx.sessionManager.getSessionId()`. Read it at each event: OMP can reuse a session-manager object while changing its active session.
 - Tool execution receives `(toolCallId, params, signal, onUpdate, ctx)`. The fifth argument is the context; do not search arbitrary arguments for one.
 - Deferred exits require the `session_stop` event and `ctx.shutdown()`.
 
-`index.js` owns deterministic classification, its pending session IDs, and the bounded `ompi` resume-hint adapter described below. `ai-exit.js` owns the optional AI exit tools and their session-scoped decisions. The manifest loads the base extension unconditionally and the AI entry point through `ai-exit-detection`.
+The manifest always loads `./index.js`, which only re-exports `exitCommandExtension` as its default. `./exit-command-extension.js` owns deterministic classification, pending session IDs, and the wrapped resume-hint adapter. The manifest loads `./ai-exit-extension.js` only through the default-enabled `ai-exit-detection` feature; that module owns the AI tools and their session-scoped decisions. Both implementation modules export their named extension function as the default loader.
 
 ## Shutdown ownership
 
@@ -53,11 +53,11 @@ Keep the accepted ticket for that session only. Abandonment cancels the reservat
 
 ### Wrapped resume hints
 
-OMP 18.12.6 hard-codes the native resume command and exposes no public override. At main-TUI `session_shutdown`, the base extension verifies `OMP_INSTANCE_CONTROL_LAUNCH_DIR` and `OMP_INSTANCE_CONTROL_LAUNCH_TOKEN` against the wrapper's version-1 `launch.json`, including its direct-parent PID. Inherited variables in nested OMP processes, peer-control-only installations, missing records, and mismatched tokens do not qualify.
+OMP's native resume hint names `omp` and has no public launcher override. At main-TUI `session_shutdown`, the base extension verifies `OMP_INSTANCE_CONTROL_LAUNCH_DIR` and `OMP_INSTANCE_CONTROL_LAUNCH_TOKEN` against the wrapper's version-1 `launch.json`, including its direct-parent PID. Inherited variables in nested OMP processes, peer-control-only installations, missing records, and mismatched tokens do not qualify.
 
 For a verified launch, a temporary `process.stderr.write` adapter recognizes only the complete final native hint for the active session ID and substitutes `ompi` for `omp`. It retains native profile arguments, resume flags, colors, and stream behavior, then restores the previous writer before forwarding that hint. All other output passes through unchanged. OMP still decides whether a persisted session has a hint and still owns teardown and termination; no second hint is printed.
 
-This is an explicit native-output compatibility boundary, verified on OMP 18.12.6 with `ompi` 0.10.1. An unrecognized future hint remains unchanged. Remove the adapter when OMP exposes a supported launcher/resume-command override; do not expand it into general output interception.
+An unrecognized native hint remains unchanged. Remove the adapter when OMP exposes a supported launcher/resume-command override; do not expand it into general output interception. Record the versions exercised during [installed-artifact verification](/docs/workflows/verification-and-release.md#release-and-installed-artifact-verification) in the PR.
 
 ## Parsing invariants
 

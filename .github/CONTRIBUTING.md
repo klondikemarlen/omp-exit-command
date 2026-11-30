@@ -9,3 +9,9 @@ Without approval, audit the request and identify the decision needed; do not sta
 Approval covers only its stated scope. Material scope additions need a new maintainer decision. A direct maintainer instruction already authorizing the scoped work needs no duplicate confirmation. Implementation approval does not waive this repository's review, verification, merge, release, or infrastructure safeguards.
 
 Templates communicate this policy; an unattended runner must enforce the authorization gate before starting a coding job.
+
+## Shared Standards
+
+Use the shared defaults from [marlens-skills-rules-and-tools](https://github.com/klondikemarlen/marlens-skills-rules-and-tools): [Human Readability](https://github.com/klondikemarlen/marlens-skills-rules-and-tools/blob/main/docs/references/code-organization-reference.md#human-readability) for authoring and the [code review workflow](https://github.com/klondikemarlen/marlens-skills-rules-and-tools/blob/main/skills/code-review/workflow.md) for review. In OMP, load the latter directly from `skill://code-review/workflow.md`; use the corresponding file in the resolved package in other clients.
+
+Apply the applicable shared guidance, then this repository’s feature approval policy above and its [verification and release workflow](/docs/workflows/verification-and-release.md). Those project requirements take precedence over shared defaults.
