@@ -18,54 +18,90 @@ For a committed branch, check whitespace against the PR base (`git diff origin/m
 
 ## Large-input smoke
 
-This exercises both ordinary conversation and prompt-and-exit without a model call. It checks results, prints diagnostic timings, and bounds the whole process rather than encoding a machine-specific latency threshold in a unit test:
+Run this from the repository root as part of release verification. It loads the shipped base entry point without starting OMP or calling a model. An ordinary large prompt must leave its stop unarmed; appending an exit directive must schedule exactly one shutdown at the first stop, not during input or on a repeated stop. The `timeout` command bounds the whole process; the printed time is diagnostic, not a latency assertion.
 
 ```sh
 timeout 10s node --input-type=module <<'JS'
 import assert from "node:assert/strict"
 import { performance } from "node:perf_hooks"
-import extension from "./index.js"
+
+import exitCommandExtension from "./index.js"
 
 const handlers = {}
-extension({
+exitCommandExtension({
   setLabel() {},
   events: {
     on() {},
+    emit() {},
   },
-  on(event, handler) { handlers[event] = handler },
+  on(event, handler) {
+    handlers[event] = handler
+  },
 })
+
+const sessionId = "smoke-session"
+let shutdowns = 0
 const ctx = {
-  sessionManager: { getSessionId() { return "smoke-session" } },
-  abort() { throw new Error("Unexpected immediate exit") },
-  shutdown() { throw new Error("Unexpected shutdown before session_stop") },
+  sessionManager: {
+    getSessionId() {
+      return sessionId
+    },
+  },
+  abort() {
+    throw new Error("Unexpected immediate exit")
+  },
+  shutdown() {
+    shutdowns += 1
+  },
 }
-const prompt = "word " + " ".repeat(200_000) + "ordinary content"
+const stop = {
+  type: "session_stop",
+  session_id: sessionId,
+}
+const ordinaryInput = {
+  type: "input",
+  text: "word " + " ".repeat(200_000) + "ordinary content",
+  source: "interactive",
+}
+const deferredInput = {
+  ...ordinaryInput,
+  text: ordinaryInput.text + " and exit",
+}
+
 const started = performance.now()
-assert.equal(handlers.input({ type: "input", text: prompt, source: "interactive" }, ctx), undefined)
-assert.equal(
-  handlers.input({ type: "input", text: prompt + " and exit", source: "interactive" }, ctx),
-  undefined,
-)
+assert.equal(await handlers.input(ordinaryInput, ctx), undefined, "Do not replace the ordinary input")
+await handlers.session_stop(stop, ctx)
+assert.equal(shutdowns, 0, "An ordinary turn must leave OMP open")
+
+assert.equal(await handlers.input(deferredInput, ctx), undefined, "Do not replace the prompt-and-exit input")
+assert.equal(shutdowns, 0, "Wait for the response before shutting down")
+await handlers.session_stop(stop, ctx)
+assert.equal(shutdowns, 1, "The armed stop must request shutdown")
+await handlers.session_stop(stop, ctx)
+assert.equal(shutdowns, 1, "The request must be consumed exactly once")
+
 console.log(`Both large-input paths passed in ${(performance.now() - started).toFixed(1)} ms`)
 JS
 ```
 
 ## Interactive acceptance
 
-Use a disposable saved session, not an ongoing work session. Local development can load only this checkout's entry points:
+From the repository root, use a disposable saved session, not an ongoing work session. In plain OMP, disable extension discovery and load the base and optional AI entry points explicitly:
 
 ```sh
-omp --no-extensions -e ./index.js -e ./ai-exit.js --no-title
+omp --no-extensions -e ./index.js -e ./ai-exit-extension.js --no-title
 ```
+
+Omit `-e ./ai-exit-extension.js` for a base-only run. Explicit `-e` loading does not test the installed feature toggle.
 
 Send a short ordinary prompt once to create a saved session. For output comparison, resume the same session separately for native `/exit` and each extension path. Replace `SESSION_ID` with that test session's ID:
 
 ```sh
 omp --resume SESSION_ID --no-extensions --no-title
-omp --resume SESSION_ID --no-extensions -e ./index.js -e ./ai-exit.js --no-title
+omp --resume SESSION_ID --no-extensions -e ./index.js -e ./ai-exit-extension.js --no-title
 ```
 
-For managed-wrapper checks, omit `--no-extensions`: `ompi` deliberately treats it as passthrough and supplies no launcher identity. Use an isolated config/session directory with normal extension discovery and explicit local `-e` paths, or verify the released installed plugin in a new managed process.
+For managed-wrapper checks, use a fresh `ompi` launch that meets the [checkout-switch prerequisites](/README.md#open-a-checkout-after-exit). Omit `--no-extensions`: `ompi` treats it as passthrough and supplies no launcher identity. For local verification, use absolute `-e` paths from an isolated config/session directory with normal extension discovery and no second copy of the exit extensions. Otherwise verify the installed plugin in a new managed process.
 
 | Scenario | Action | Required result |
 | --- | --- | --- |
@@ -99,7 +135,7 @@ An additional temporary extension can await a short asynchronous operation in `s
    ```
 
 4. Confirm the installed version matches the merged manifest. The distribution channel is GitHub; do not claim an npm-registry publication from a GitHub install.
-5. Start a **new OMP process** using normal plugin discovery, without `--no-extensions` or local `-e` overrides. Exercise the changed behavior and native exit autocomplete. Existing processes may retain extension modules loaded at startup; `/reload-plugins` is not a substitute for fresh-process release evidence.
-6. Record actual review, QA, release/install evidence, learner coverage, and blockers in the canonical PR body. Confirm a clean synchronized default branch and preserve any user-owned branches or worktrees.
+5. Start a **new OMP process** using normal plugin discovery, without `--no-extensions` or local `-e` overrides. Exercise the changed behavior and native exit autocomplete. For feature-loading changes, check that the AI tools are available with `ai-exit-detection` enabled and absent when disabled, while deterministic exit still works. Use fresh processes for both states and restore the original feature setting afterward. `/reload-plugins` is not a substitute for fresh-process release evidence.
+6. Record actual review, QA, release/install evidence, versions exercised, learner coverage, and blockers in the canonical PR body. Confirm a clean synchronized default branch and preserve any user-owned branches or worktrees.
 
 Remove disposable probes and test sessions afterward. Keep release-specific measurements and transcripts out of the durable knowledge base.
