@@ -1,6 +1,6 @@
 {
   "name": "omp-exit-command",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Exit Oh My Pi with explicit commands or conversational farewells.",
   "type": "module",
   "license": "MIT",
@@ -28,7 +28,8 @@
   ],
   "files": [
     "index.js",
-    "ai-exit.js",
+    "exit-command-extension.js",
+    "ai-exit-extension.js",
     "docs/",
     "README.md",
     "LICENSE"
@@ -42,7 +43,7 @@
         "description": "Enable model-assisted exit, manual command suggestions, and approved checkout switches.",
         "default": true,
         "extensions": [
-          "./ai-exit.js"
+          "./ai-exit-extension.js"
         ]
       }
     }
