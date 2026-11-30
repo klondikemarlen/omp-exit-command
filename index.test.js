@@ -6,26 +6,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import exitCommandExtension from "./index.js"
-import aiExitExtension from "./ai-exit.js"
+import exitCommandExtension from "./exit-command-extension.js"
+import aiExitExtension from "./ai-exit-extension.js"
 
-async function assertImmediateExit(prompt) {
-  const { input } = loadHandlers()
-  const context = createContext()
-
-  const result = await input({
-    type: "input",
-    text: prompt,
-    source: "interactive",
-  }, context)
-
-  assert.deepEqual(result, { text: "/exit" }, prompt)
-  assert.equal(context.aborted, true, prompt)
-  assert.equal(context.shutdowns, 0, prompt)
-}
-
-test("when input is an immediate exit command, native /exit runs before the model", async () => {
-  // Arrange
+test("when the user types only an exit command or farewell, OMP substitutes native /exit", async () => {
   for (const prompt of [
     "exit",
     "quit",
@@ -49,12 +33,27 @@ test("when input is an immediate exit command, native /exit runs before the mode
     "have a good day",
     "have a great night",
   ]) {
-    // Act / Assert
-    await assertImmediateExit(prompt)
+    // Arrange
+    const { input } = loadHandlers()
+    const context = createContext()
+
+    // Act
+    const result = await input({
+      type: "input",
+      text: prompt,
+      source: "interactive",
+    }, context)
+
+    // Assert
+    assert.deepEqual(result, {
+      text: "/exit",
+    }, prompt)
+    assert.equal(context.aborted, true, prompt)
+    assert.equal(context.shutdowns, 0, prompt)
   }
 })
 
-test("when input is the reported courteous bye-for-now request, native exit runs", async () => {
+test('when the user says "Thanks! Bye for now.", OMP exits without a model turn', async () => {
   // Arrange
   const { input } = loadHandlers()
   const context = createContext()
@@ -67,13 +66,14 @@ test("when input is the reported courteous bye-for-now request, native exit runs
   }, context)
 
   // Assert
-  assert.deepEqual(result, { text: "/exit" })
+  assert.deepEqual(result, {
+    text: "/exit",
+  })
   assert.equal(context.aborted, true)
   assert.equal(context.shutdowns, 0)
 })
 
-test("when input is not an exit command, conversation continues normally", async () => {
-  // Arrange
+test("when a prompt mentions an exit phrase without asking OMP to exit, the turn finishes without shutdown", async () => {
   for (const prompt of [
     "help",
     "goodbye",
@@ -87,7 +87,8 @@ test("when input is not an exit command, conversation continues normally", async
     'Write this sentence:\n"Then exit."',
     "Summarize these notes and exit\nThen keep working.",
   ]) {
-    const { input } = loadHandlers()
+    // Arrange
+    const { input, session_stop } = loadHandlers()
     const context = createContext()
 
     // Act
@@ -96,6 +97,7 @@ test("when input is not an exit command, conversation continues normally", async
       text: prompt,
       source: "interactive",
     }, context)
+    await session_stop({}, context)
 
     // Assert
     assert.equal(result, undefined, prompt)
@@ -104,9 +106,9 @@ test("when input is not an exit command, conversation continues normally", async
   }
 })
 
-test("when input asks how to exit another program, OMP does not exit", async () => {
+test("when the user asks how to exit Vim, OMP leaves the prompt and session alone", async () => {
   // Arrange
-  const { input } = loadHandlers()
+  const { input, session_stop } = loadHandlers()
   const context = createContext()
 
   // Act
@@ -115,6 +117,7 @@ test("when input asks how to exit another program, OMP does not exit", async () 
     text: "tell me how to exit vim",
     source: "interactive",
   }, context)
+  await session_stop({}, context)
 
   // Assert
   assert.equal(result, undefined)
@@ -122,19 +125,15 @@ test("when input asks how to exit another program, OMP does not exit", async () 
   assert.equal(context.shutdowns, 0)
 })
 
-test("when the AI requests exit, shutdown runs once after the response", async () => {
+test("when the assistant asks to exit after replying, OMP shuts down only once after the response", async () => {
   // Arrange
   const { session_stop, tools } = loadHandlers(aiExitExtension)
   const context = createContext("session-a")
 
   // Act
-  await tools.exit_after_response.execute(
-    "tool-call-id",
-    { reason: "User asked OMP to exit after the response." },
-    undefined,
-    undefined,
-    context
-  )
+  await executeExitTool(tools.exit_after_response, {
+    reason: "User asked OMP to exit after the response.",
+  }, context)
 
   // Assert
   assert.equal(context.shutdowns, 0)
@@ -153,33 +152,30 @@ test("when the AI requests exit, shutdown runs once after the response", async (
   assert.equal(context.shutdowns, 1)
 })
 
-test("when another session stops, the AI exit request remains pending", async () => {
+test("when another session stops first, the assistant's requested exit still waits for its own session", async () => {
   // Arrange
   const { session_stop, tools } = loadHandlers(aiExitExtension)
-  const contextA = createContext("session-a")
-  const contextB = createContext("session-b")
+  const requestingContext = createContext("session-a")
+  const otherContext = createContext("session-b")
+  await executeExitTool(tools.exit_after_response, {
+    reason: "Exit after response.",
+  }, requestingContext)
 
   // Act
-  await tools.exit_after_response.execute(
-    "tool-call-id",
-    { reason: "exit after response" },
-    undefined,
-    undefined,
-    contextA
-  )
-  await session_stop({}, contextB)
+  await session_stop({}, otherContext)
 
   // Assert
-  assert.equal(contextB.shutdowns, 0)
+  assert.equal(otherContext.shutdowns, 0)
+  assert.equal(requestingContext.shutdowns, 0)
 
   // Act
-  await session_stop({}, contextA)
+  await session_stop({}, requestingContext)
 
   // Assert
-  assert.equal(contextA.shutdowns, 1)
+  assert.equal(requestingContext.shutdowns, 1)
 })
 
-test("when an exit suggestion supersedes a deterministic arm, only the matching session exits once", async () => {
+test("when a suggestion takes over a pending prompt-and-exit, both sessions still exit once after their own replies", async () => {
   // Arrange
   const { input, session_stop, tools, exitRequests } = loadHandlers(exitCommandExtension, aiExitExtension)
   const context = createContext("session-a")
@@ -224,67 +220,62 @@ test("when an exit suggestion supersedes a deterministic arm, only the matching 
   assert.equal(context.shutdowns, 1)
 })
 
-test("when a checkout switch is refused or wrap-up is blocked, only a fresh standalone exit closes the session", async () => {
-  // Arrange
-  for (const [decision, reason] of [
-    [
-      {
-        kind: "checkout_switch",
-        directory: "/tmp/check out;not a command",
-      },
-      /no cooperating checkout launcher/,
-    ],
-    [
-      {
-        kind: "checkout_switch",
-      },
-      /checkout directory is not resolved/,
-    ],
-    [
-      {
-        kind: "wrap_up_blocked",
-      },
-      /wrap-up has not succeeded/,
-    ],
-  ]) {
+const REFUSED_FOLLOW_UPS = [
+  [
+    {
+      kind: "checkout_switch",
+      directory: "/tmp/check out;not a command",
+    },
+    /no cooperating checkout launcher/,
+  ],
+  [
+    {
+      kind: "checkout_switch",
+    },
+    /checkout directory is not resolved/,
+  ],
+  [
+    {
+      kind: "wrap_up_blocked",
+    },
+    /wrap-up has not succeeded/,
+  ],
+]
+
+test("when a follow-up is refused during prompt-and-exit, only fresh standalone exit closes the session", async () => {
+  for (const [decision, reason] of REFUSED_FOLLOW_UPS) {
+    // Arrange
     const { input, session_stop, tools, exitRequests } = loadHandlers(exitCommandExtension, aiExitExtension)
     const context = createContext()
 
-    // A refusal must cancel both deterministic and already-armed AI exits.
-    for (const armOrdinaryAiExit of [false, true]) {
-      await input({
-        type: "input",
-        text: "Finish the work, then exit.",
-        source: "interactive",
-      }, context)
-      const ordinaryExit = {
-        reason: "Exit as requested.",
-      }
-      if (armOrdinaryAiExit) {
-        await executeExitTool(tools.exit_after_response, ordinaryExit, context)
-      }
-
-      // Act
-      const result = await executeExitTool(tools.exit_with_follow_up, decision, context)
-      const retry = await executeExitTool(tools.exit_after_response, ordinaryExit, context)
-      const suggestionRetry = await executeExitTool(tools.exit_with_follow_up, {
-        kind: "suggestion",
-        suggestion: "not an acceptable fallback",
-      }, context)
-
-      await session_stop({}, context)
-      const continuationRetry = await executeExitTool(tools.exit_after_response, ordinaryExit, context)
-      await session_stop({}, context)
-
-      // Assert
-      assert.match(result, reason)
-      assert.match(retry, /staying open/)
-      assert.match(suggestionRetry, /staying open/)
-      assert.match(continuationRetry, /staying open/)
-      assert.deepEqual(exitRequests, [])
-      assert.equal(context.shutdowns, 0)
-      assert.equal(context.aborted, false)
+    await input({
+      type: "input",
+      text: "Finish the work, then exit.",
+      source: "interactive",
+    }, context)
+    const ordinaryExit = {
+      reason: "Exit as requested.",
     }
+
+    // Act
+    const result = await executeExitTool(tools.exit_with_follow_up, decision, context)
+    const retry = await executeExitTool(tools.exit_after_response, ordinaryExit, context)
+    const suggestionRetry = await executeExitTool(tools.exit_with_follow_up, {
+      kind: "suggestion",
+      suggestion: "not an acceptable fallback",
+    }, context)
+    await session_stop({}, context)
+    const continuationRetry = await executeExitTool(tools.exit_after_response, ordinaryExit, context)
+    await session_stop({}, context)
+
+    // Assert
+    assert.match(result, reason)
+    assert.match(retry, /staying open/)
+    assert.match(suggestionRetry, /staying open/)
+    assert.match(continuationRetry, /staying open/)
+    assert.deepEqual(exitRequests, [])
+    assert.equal(context.shutdowns, 0)
+    assert.equal(context.aborted, false)
 
     // Act
     const immediate = await input({
@@ -303,6 +294,43 @@ test("when a checkout switch is refused or wrap-up is blocked, only a fresh stan
   }
 })
 
+test("when a follow-up is refused after the assistant already asked to exit, the original exit is cancelled", async () => {
+  for (const [decision, reason] of REFUSED_FOLLOW_UPS) {
+    // Arrange
+    const { input, session_stop, tools, exitRequests } = loadHandlers(exitCommandExtension, aiExitExtension)
+    const context = createContext()
+    await input({
+      type: "input",
+      text: "Finish the work, then exit.",
+      source: "interactive",
+    }, context)
+    const ordinaryExit = {
+      reason: "Exit as requested.",
+    }
+    await executeExitTool(tools.exit_after_response, ordinaryExit, context)
+
+    // Act
+    const result = await executeExitTool(tools.exit_with_follow_up, decision, context)
+    const retry = await executeExitTool(tools.exit_after_response, ordinaryExit, context)
+    const suggestionRetry = await executeExitTool(tools.exit_with_follow_up, {
+      kind: "suggestion",
+      suggestion: "not an acceptable fallback",
+    }, context)
+    await session_stop({}, context)
+    const continuationRetry = await executeExitTool(tools.exit_after_response, ordinaryExit, context)
+    await session_stop({}, context)
+
+    // Assert
+    assert.match(result, reason)
+    assert.match(retry, /staying open/)
+    assert.match(suggestionRetry, /staying open/)
+    assert.match(continuationRetry, /staying open/)
+    assert.deepEqual(exitRequests, [])
+    assert.equal(context.shutdowns, 0)
+    assert.equal(context.aborted, false)
+  }
+})
+
 test("when a checkout switch is approved, the canonical path is shown literally and the launcher commits only after the final reply", async (t) => {
   // Arrange
   const { input, session_stop, tools, events, exitRequests } = loadHandlers(exitCommandExtension, aiExitExtension)
@@ -311,12 +339,10 @@ test("when a checkout switch is approved, the canonical path is shown literally 
   const alias = join(directory, "..", "symlink")
   symlinkSync(directory, alias)
   const { promise, approve } = heldApproval()
+  const confirmations = []
   const launcherCalls = recordLauncher(events)
   context.ui.confirm = (title, detail, options) => {
-    assert.equal(title, "Open a fresh ompi session?")
-    assert.equal(detail, directory)
-    assert.equal(options.initialIndex, 1)
-    assert.equal(options.signal.aborted, false)
+    confirmations.push([title, detail, options])
     return promise
   }
   await input({
@@ -329,6 +355,12 @@ test("when a checkout switch is approved, the canonical path is shown literally 
   const approval = requestCheckout(tools, context, alias)
 
   // Assert
+  assert.equal(confirmations.length, 1)
+  const [[title, detail, options]] = confirmations
+  assert.equal(title, "Open a fresh ompi session?")
+  assert.equal(detail, directory)
+  assert.equal(options.initialIndex, 1)
+  assert.equal(options.signal.aborted, false)
   assert.deepEqual(launcherCalls, [])
   assert.equal(context.shutdowns, 0)
 
@@ -375,14 +407,16 @@ test("when a checkout switch is approved, the canonical path is shown literally 
 })
 
 test("when checkout approval is not explicit, the switch is refused and same-turn exit is blocked", async (t) => {
-  // Arrange
-  const directory = makeCheckout(t)
   for (const answer of [false, undefined, "Yes", new Error("dialog failed")]) {
+    // Arrange
+    const directory = makeCheckout(t)
     const { session_stop, tools, events, exitRequests } = loadHandlers(aiExitExtension)
     const context = createContext()
     const launcherCalls = recordLauncher(events)
     context.ui.confirm = async () => {
-      if (answer instanceof Error) throw answer
+      if (answer instanceof Error) {
+        throw answer
+      }
 
       return answer
     }
@@ -404,23 +438,26 @@ test("when checkout approval is not explicit, the switch is refused and same-tur
   }
 })
 
-test("when the checkout path is unresolved or unsafe or the session is not the main terminal, neither the dialog nor the launcher runs", async (t) => {
+test("when the checkout destination or session is ineligible, OMP does not ask for approval or contact the launcher", async (t) => {
   // Arrange
   const directory = makeCheckout(t)
   const parent = join(directory, "..")
   const unsafeDirectory = join(parent, "bidi\u202Echeckout")
   const disguisedPath = join(parent, "safe alias")
+  const controlCharacterPath = join(directory, "bell\u0007name")
   mkdirSync(unsafeDirectory)
   symlinkSync(unsafeDirectory, disguisedPath)
+  mkdirSync(controlCharacterPath)
 
   for (const [destination, mode, kind, reason] of [
     [directory, "tui", "sub", /main interactive terminal/],
     [directory, "rpc", "main", /main interactive terminal/],
     ["relative", "tui", "main", /not resolved/],
     [join(parent, "missing"), "tui", "main", /missing/],
-    [join(directory, "bell\u0007name"), "tui", "main", /safely displayed/],
+    [controlCharacterPath, "tui", "main", /safely displayed/],
     [disguisedPath, "tui", "main", /safely displayed/],
   ]) {
+    // Arrange
     const { tools, events } = loadHandlers(aiExitExtension)
     const context = createContext()
     context.mode = mode
@@ -491,10 +528,10 @@ test("when the launcher refuses preparation, the session stays open and shows th
   assert.equal(context.shutdowns, 0)
 })
 
-test("when approval arrives after user input or another interruption, no ticket is prepared", async (t) => {
-  // Arrange
-  const directory = makeCheckout(t)
-  for (const interruption of ["input", "session_switch", "abort", "replace_directory"]) {
+test("when checkout approval is interrupted or cancelled, late consent cannot prepare a checkout", async (t) => {
+  for (const interruption of ["input", "session_switch", "abort"]) {
+    // Arrange
+    const directory = makeCheckout(t)
     const handlers = loadHandlers(aiExitExtension)
     const { tools, events, session_stop, exitRequests } = handlers
     const context = createContext()
@@ -507,8 +544,9 @@ test("when approval arrives after user input or another interruption, no ticket 
       return promise
     }
 
-    // Act
     const approval = requestCheckout(tools, context, directory, cancellation.signal)
+
+    // Act
     if (interruption === "input") {
       await handlers.input({
         source: "interactive",
@@ -516,11 +554,8 @@ test("when approval arrives after user input or another interruption, no ticket 
       }, context)
     } else if (interruption === "session_switch") {
       await handlers.session_switch({}, createContext("other-session"))
-    } else if (interruption === "abort") {
-      cancellation.abort()
     } else {
-      renameSync(directory, `${directory}-original`)
-      mkdirSync(directory)
+      cancellation.abort()
     }
     approve()
     const refusal = await approval
@@ -535,18 +570,48 @@ test("when approval arrives after user input or another interruption, no ticket 
   }
 })
 
-test("when an approved checkout is abandoned, its ticket is cancelled without falling back to exit", async (t) => {
+test("when the directory is replaced while awaiting approval, OMP does not prepare the replacement", async (t) => {
   // Arrange
+  const { tools, events, session_stop, exitRequests } = loadHandlers(aiExitExtension)
+  const context = createContext()
   const directory = makeCheckout(t)
-  for (const interruption of ["input", "session_switch", "abort", "agent_end", "session_shutdown", "failed_reply", "queued_input"]) {
+  const { promise, approve } = heldApproval()
+  const launcherCalls = recordLauncher(events)
+  let dialogSignal
+  context.ui.confirm = (_title, _detail, options) => {
+    dialogSignal = options.signal
+    return promise
+  }
+  const approval = requestCheckout(tools, context, directory)
+
+  // Act
+  renameSync(directory, `${directory}-original`)
+  mkdirSync(directory)
+  approve()
+  const refusal = await approval
+  await session_stop(finalReply("test-session"), context)
+
+  // Assert
+  assert.match(refusal, /directory changed while awaiting approval.*staying open/)
+  assert.equal(dialogSignal.aborted, true)
+  assert.deepEqual(launcherCalls, [])
+  assert.deepEqual(exitRequests, [])
+  assert.equal(context.shutdowns, 0)
+})
+
+test("when another action interrupts a prepared checkout, OMP cancels its ticket without falling back to exit", async (t) => {
+  for (const interruption of ["input", "session_switch", "abort", "agent_end", "session_shutdown"]) {
+    // Arrange
+    const directory = makeCheckout(t)
     const handlers = loadHandlers(exitCommandExtension, aiExitExtension)
     const { tools, events, session_stop, exitRequests } = handlers
     const context = createContext()
     const cancellation = new AbortController()
     const launcherCalls = recordLauncher(events)
 
-    // Act
     const preparation = await requestCheckout(tools, context, directory, cancellation.signal)
+
+    // Act
     if (interruption === "input") {
       await handlers.input({
         source: "interactive",
@@ -556,10 +621,6 @@ test("when an approved checkout is abandoned, its ticket is cancelled without fa
       await handlers.session_switch({}, createContext("other-session"))
     } else if (interruption === "abort") {
       cancellation.abort()
-    } else if (interruption === "failed_reply") {
-      await session_stop(finalReply("test-session", "error"), context)
-    } else if (interruption === "queued_input") {
-      context.hasPendingMessages = () => true
     } else {
       await handlers[interruption]({}, context)
     }
@@ -583,13 +644,46 @@ test("when an approved checkout is abandoned, its ticket is cancelled without fa
   }
 })
 
+test("when the checkout reply fails or another prompt is queued, OMP cancels the ticket instead of committing it", async (t) => {
+  for (const [stopReason, queuedInput] of [["error", false], ["stop", true]]) {
+    // Arrange
+    const directory = makeCheckout(t)
+    const { tools, events, session_stop, exitRequests } = loadHandlers(exitCommandExtension, aiExitExtension)
+    const context = createContext()
+    const launcherCalls = recordLauncher(events)
+    context.hasPendingMessages = () => queuedInput
+    const preparation = await requestCheckout(tools, context, directory)
+
+    // Act
+    await session_stop(finalReply("test-session", stopReason), context)
+    context.hasPendingMessages = () => false
+    await session_stop(finalReply("test-session"), context)
+
+    // Assert
+    assert.match(preparation, /prepared/)
+    assert.deepEqual(launcherCalls, [
+      ["prepare", {
+        sessionId: "test-session",
+        directory,
+      }],
+      ["cancel", {
+        sessionId: "test-session",
+        ticket: "ticket-a",
+      }],
+    ], `stop reason: ${stopReason}, queued input: ${queuedInput}`)
+    assert.match(context.notices[0], /Checkout switch refused/)
+    assert.deepEqual(exitRequests, [])
+    assert.equal(context.shutdowns, 0)
+  }
+})
+
 test("when the launcher refuses to commit, the error is shown safely and the ticket is cancelled without falling back to exit", async (t) => {
-  // Arrange
-  const directory = makeCheckout(t)
   for (const [message, displayed] of [
     ["The approved directory changed after preparation.", /approved directory changed/],
     ["\u001B[31munsafe launcher output\u001B[0m", /launcher did not commit/],
   ]) {
+    // Arrange
+    const directory = makeCheckout(t)
     const { tools, events, session_stop, exitRequests } = loadHandlers(aiExitExtension)
     const context = createContext()
     const launcherCalls = recordLauncher(events, (envelope) => {
@@ -599,8 +693,9 @@ test("when the launcher refuses to commit, the error is shown safely and the tic
       }
     })
 
-    // Act
     await requestCheckout(tools, context, directory)
+
+    // Act
     await session_stop(finalReply("test-session"), context)
     const retry = await executeExitTool(tools.exit_after_response, {
       reason: "Try a plain exit.",
@@ -642,12 +737,14 @@ test("when a follow-up suggestion contains shell syntax, it remains literal outp
 })
 
 test("when a suggestion is absent, blank, or unsafe for the terminal, exit prints a no-guess notice", () => {
-  // Arrange
   for (const suggestion of [undefined, "  \t\n", "echo\x1b]0;title\x07\x9b31m\rcommand"]) {
-    // Act
-    const result = runSuggestionExit({
+    // Arrange
+    const options = {
       suggestion,
-    })
+    }
+
+    // Act
+    const result = runSuggestionExit(options)
 
     // Assert
     assert.equal(result.status, 0, result.stderr)
@@ -656,30 +753,39 @@ test("when a suggestion is absent, blank, or unsafe for the terminal, exit print
   }
 })
 
-test("when the matching session does not stop or the process fails, no suggestion is printed", () => {
+test("when the requesting session never stops, shutdown prints no pending suggestion", () => {
   // Arrange
   const suggestion = "keep me out of other exits"
+  const stoppedSessionIds = []
 
   // Act
-  const withoutStop = runSuggestionExit({
+  const result = runSuggestionExit({
     suggestion,
-    skipStop: true,
-  })
-
-  const failedExit = runSuggestionExit({
-    suggestion,
-    exitCode: 1,
+    stoppedSessionIds,
   })
 
   // Assert
-  assert.equal(withoutStop.status, 0, withoutStop.stderr)
-  assert.equal(withoutStop.stdout, "terminal teardown finished\n")
-  assert.equal(failedExit.status, 1, failedExit.stderr)
-  assert.equal(failedExit.stdout, "native shutdown requested\nterminal teardown finished\n")
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, "terminal teardown finished\n")
 })
 
-test("when a prompt ends with an exit phrase, it runs before shutdown", async () => {
+test("when the process exits with an error, shutdown suppresses the approved suggestion", () => {
   // Arrange
+  const suggestion = "keep me out of failed exits"
+  const exitCode = 1
+
+  // Act
+  const result = runSuggestionExit({
+    suggestion,
+    exitCode,
+  })
+
+  // Assert
+  assert.equal(result.status, 1, result.stderr)
+  assert.equal(result.stdout, "native shutdown requested\nterminal teardown finished\n")
+})
+
+test("when a prompt ends with an exit directive, OMP leaves the prompt unchanged and shuts down after the reply", async () => {
   for (const prompt of [
     "do X and exit",
     "do X then exit!",
@@ -700,6 +806,7 @@ test("when a prompt ends with an exit phrase, it runs before shutdown", async ()
     "summarize\n  these notes and exit",
     "summarize\n  these notes. see you later",
   ]) {
+    // Arrange
     const { input, session_stop } = loadHandlers()
     const context = createContext("session-a")
 
@@ -724,16 +831,16 @@ test("when a prompt ends with an exit phrase, it runs before shutdown", async ()
   }
 })
 
-test("when compound cleanup instructions end with Then exit, they finish before shutdown", async () => {
+test("when pasted cleanup instructions put Then exit on its own line, OMP waits for the reply", async () => {
   // Arrange
   const { input, session_stop } = loadHandlers()
   const context = createContext()
-  const prompt = "Clean up after youself post merge.\n\nDate mine for insights and file any relevant github issues with upstream https://github.com/klondikemarlen/marlens-skills-rules-and-tools or related projects."
+  const prompt = "Clean up after youself post merge.\n\nDate mine for insights and file any relevant github issues with upstream https://github.com/klondikemarlen/marlens-skills-rules-and-tools or related projects.\nThen exit."
 
   // Act
   const result = await input({
     type: "input",
-    text: `${prompt}\nThen exit.`,
+    text: prompt,
     source: "interactive",
   }, context)
 
@@ -749,20 +856,20 @@ test("when compound cleanup instructions end with Then exit, they finish before 
   assert.equal(context.shutdowns, 1)
 })
 
-test("when the active session changes, deferred exit follows the session id", async () => {
+test("when a different session stops before the original one, the deferred exit waits and is consumed only once", async () => {
   // Arrange
   const { input, session_stop } = loadHandlers()
   let activeSessionId = "session-a"
   const context = createContext()
   context.sessionManager.getSessionId = () => activeSessionId
 
-  // Act
   await input({
     type: "input",
     text: "do X and exit",
     source: "interactive",
   }, context)
 
+  // Act
   activeSessionId = "session-b"
   await session_stop({}, context)
 
@@ -786,26 +893,31 @@ async function executeExitTool(tool, params, context) {
 function runSuggestionExit(options) {
   const script = `
     import { EventEmitter } from "node:events"
-    import aiExitExtension from "./ai-exit.js"
+
+    import aiExitExtension from "./ai-exit-extension.js"
 
     ${loadHandlers.toString()}
     ${createContext.toString()}
     ${executeExitTool.toString()}
 
-    const { suggestion, skipStop, exitCode } = JSON.parse(process.argv[1])
+    const { suggestion, stoppedSessionIds = ["matching-session"], exitCode = 0 } = JSON.parse(process.argv[1])
     const { session_stop, session_shutdown, tools } = loadHandlers(aiExitExtension)
     const context = createContext("matching-session")
     context.shutdown = () => console.log("native shutdown requested")
 
     await executeExitTool(tools.exit_with_follow_up, { kind: "suggestion", suggestion }, context)
-    if (!skipStop) {
-      await session_stop({}, context)
+    for (const sessionId of stoppedSessionIds) {
+      if (sessionId === "matching-session") {
+        await session_stop({}, context)
+      } else {
+        await session_stop({}, createContext(sessionId))
+      }
     }
     await session_shutdown({}, createContext("other-session"))
     await session_shutdown({}, context)
     await session_shutdown({}, context)
     console.log("terminal teardown finished")
-    process.exitCode = exitCode ?? 0
+    process.exitCode = exitCode
   `
 
   return spawnSync(process.execPath, ["--input-type=module", "--eval", script, JSON.stringify(options)], {

@@ -1,18 +1,21 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { spawnSync } from "node:child_process"
 import { test } from "node:test"
 
 const SESSION_ID = "019c625b-b900-7000-8000-000000000001"
 const NATIVE_HINT = `\nResume this session with\nomp --resume ${SESSION_ID}\n`
 const WRAPPED_HINT = `\nResume this session with\nompi --resume ${SESSION_ID}\n`
+const NATIVE_HINT_CHUNKS = [{
+  text: NATIVE_HINT,
+}]
 const CHILD_SCRIPT = `
-  import extension from "./index.js"
+  import exitCommandExtension from "./exit-command-extension.js"
 
   const handlers = {}
-  extension({
+  exitCommandExtension({
     events: {
       on() {},
     },
@@ -34,137 +37,169 @@ const CHILD_SCRIPT = `
   }
 `
 
-function emitShutdownOutput(t, {
-  managed = true,
-  record = {},
-  chunks = [{ text: NATIVE_HINT }],
-  kind = "main",
-  mode = "tui",
-} = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "exit-resume-test-"))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
+function unmanagedLaunchEnv() {
   const env = { ...process.env }
   delete env.OMP_INSTANCE_CONTROL_LAUNCH_DIR
   delete env.OMP_INSTANCE_CONTROL_LAUNCH_TOKEN
+  return env
+}
 
-  if (managed) {
-    env.OMP_INSTANCE_CONTROL_LAUNCH_DIR = directory
-    env.OMP_INSTANCE_CONTROL_LAUNCH_TOKEN = "test-launch-token"
-    writeFileSync(join(directory, "launch.json"), JSON.stringify({
-      version: 1,
-      token: "test-launch-token",
-      pid: process.pid,
-      ...record,
-    }))
-  }
+function managedLaunchEnv(t, record = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "exit-resume-test-"))
+  t.after(() => rmSync(directory, {
+    recursive: true,
+    force: true,
+  }))
+  const env = unmanagedLaunchEnv()
+  env.OMP_INSTANCE_CONTROL_LAUNCH_DIR = directory
+  env.OMP_INSTANCE_CONTROL_LAUNCH_TOKEN = "test-launch-token"
+  writeFileSync(join(directory, "launch.json"), JSON.stringify({
+    version: 1,
+    token: "test-launch-token",
+    pid: process.pid,
+    ...record,
+  }))
+  return env
+}
 
-  const result = spawnSync(process.execPath, [
+function emitShutdownOutput(env, chunks, { kind = "main", mode = "tui" } = {}) {
+  return spawnSync(process.execPath, [
     "--input-type=module",
     "-e",
     CHILD_SCRIPT,
-    JSON.stringify({ chunks, kind, mode }),
+    JSON.stringify({
+      chunks,
+      kind,
+      mode,
+    }),
   ], {
     cwd: import.meta.dirname,
     env,
     encoding: "utf8",
   })
-  assert.equal(result.status, 0, result.stderr)
-  return result
 }
 
-test("when the wrapper owns the main terminal, its resume hint uses ompi", (t) => {
+test("when ompi owns the main terminal, the native resume hint uses ompi", (t) => {
   // Arrange
-  const chunks = [{ text: NATIVE_HINT }]
+  const env = managedLaunchEnv(t)
 
   // Act
-  const result = emitShutdownOutput(t, { chunks })
+  const result = emitShutdownOutput(env, NATIVE_HINT_CHUNKS)
 
   // Assert
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stderr, WRAPPED_HINT)
 })
 
 test("when the native hint includes a profile and color, both survive launcher substitution", (t) => {
   // Arrange
+  const env = managedLaunchEnv(t)
   const chunks = [{
     text: `\n\x1b[2mResume this session with\x1b[22m\n\x1b[2momp --profile work --resume ${SESSION_ID}\x1b[22m\n`,
   }]
 
   // Act
-  const result = emitShutdownOutput(t, { chunks })
+  const result = emitShutdownOutput(env, chunks)
 
   // Assert
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stderr, `\n\x1b[2mResume this session with\x1b[22m\n\x1b[2mompi --profile work --resume ${SESSION_ID}\x1b[22m\n`)
 })
 
-test("when OMP is unwrapped, the native resume hint stays unchanged", (t) => {
+test("when OMP runs without a launcher, the native resume hint stays unchanged", () => {
   // Arrange
-  const managed = false
+  const env = unmanagedLaunchEnv()
 
   // Act
-  const result = emitShutdownOutput(t, { managed })
+  const result = emitShutdownOutput(env, NATIVE_HINT_CHUNKS)
 
   // Assert
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stderr, NATIVE_HINT)
 })
 
 test("when a nested process inherits launcher variables, the native hint stays unchanged", (t) => {
   // Arrange
-  const record = { pid: process.ppid }
+  const env = managedLaunchEnv(t, {
+    pid: process.ppid,
+  })
 
   // Act
-  const result = emitShutdownOutput(t, { record })
+  const result = emitShutdownOutput(env, NATIVE_HINT_CHUNKS)
 
   // Assert
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stderr, NATIVE_HINT)
 })
 
 test("when the launcher token does not match, the native hint stays unchanged", (t) => {
   // Arrange
-  const record = { token: "another-launch" }
+  const env = managedLaunchEnv(t, {
+    token: "another-launch",
+  })
 
   // Act
-  const result = emitShutdownOutput(t, { record })
+  const result = emitShutdownOutput(env, NATIVE_HINT_CHUNKS)
 
   // Assert
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stderr, NATIVE_HINT)
 })
 
-test("when shutdown writes diagnostics or another session hint, only the active native hint changes", (t) => {
+test("when shutdown also writes diagnostics and another session's hint, only the first active resume hint changes", (t) => {
   // Arrange
+  const env = managedLaunchEnv(t)
   const diagnostic = "Diagnostic: omp --resume another-session\n"
   const otherHint = "\nResume this session with\nomp --resume another-session\n"
   const chunks = [
-    { text: diagnostic, buffer: true },
-    { text: otherHint },
-    { text: NATIVE_HINT },
-    { text: diagnostic },
+    {
+      text: diagnostic,
+      buffer: true,
+    },
+    {
+      text: otherHint,
+    },
+    ...NATIVE_HINT_CHUNKS,
+    {
+      text: diagnostic,
+    },
+    ...NATIVE_HINT_CHUNKS,
   ]
 
   // Act
-  const result = emitShutdownOutput(t, { chunks })
+  const result = emitShutdownOutput(env, chunks)
 
   // Assert
-  assert.equal(result.stderr, diagnostic + otherHint + WRAPPED_HINT + diagnostic)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stderr, diagnostic + otherHint + WRAPPED_HINT + diagnostic + NATIVE_HINT)
 })
 
-test("when an RPC session shuts down, native output stays unchanged", (t) => {
+test("when an RPC session shuts down under ompi, the native hint stays unchanged", (t) => {
   // Arrange
-  const mode = "rpc"
+  const env = managedLaunchEnv(t)
+  const session = {
+    mode: "rpc",
+  }
 
   // Act
-  const result = emitShutdownOutput(t, { mode })
+  const result = emitShutdownOutput(env, NATIVE_HINT_CHUNKS, session)
 
   // Assert
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stderr, NATIVE_HINT)
 })
 
-test("when a subagent shuts down, native output stays unchanged", (t) => {
+test("when a subagent shuts down under ompi, the native hint stays unchanged", (t) => {
   // Arrange
-  const kind = "subagent"
+  const env = managedLaunchEnv(t)
+  const session = {
+    kind: "subagent",
+  }
 
   // Act
-  const result = emitShutdownOutput(t, { kind })
+  const result = emitShutdownOutput(env, NATIVE_HINT_CHUNKS, session)
 
   // Assert
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stderr, NATIVE_HINT)
 })
