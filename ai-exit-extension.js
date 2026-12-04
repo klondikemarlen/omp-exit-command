@@ -93,7 +93,8 @@ export function aiExitExtension(pi) {
 
     let confirmed
     try {
-      confirmed = await ctx.ui.confirm("Open a fresh ompi session?", destination.directory, {
+      const detail = `Directory: ${destination.directory}\nNo handoff packet or conversation is passed to the new session. Decline to stay here.`
+      confirmed = await ctx.ui.confirm("Open a fresh ompi session?", detail, {
         initialIndex: 1,
         signal: request.dialog.signal,
       })
@@ -258,7 +259,8 @@ export function aiExitExtension(pi) {
     description: [
       "Use when the user explicitly directs OMP to exit and requests a post-exit action, or requested wrap-up before exit is blocked.",
       "Complete any requested wrap-up and required verification before selecting suggestion or checkout_switch.",
-      "Use checkout_switch for a clear request to launch ompi in a particular checkout, even if the directory is missing.",
+      "Use checkout_switch to open a checkout by directory only. It cannot deliver a handoff packet or conversation.",
+      "If the user requests a packet in the new session, explain the limitation and use wrap_up_blocked unless they explicitly want a directory-only switch.",
       "Use suggestion if what comes next is unclear or would require arbitrary shell commands.",
       "Pass only a meaningful, concise best guess as plain text, without Markdown fences. Omit it if there is no useful guess.",
       "Never execute, queue or prefill a proposed command. Never use suggestion as a fallback for a failed checkout switch.",
