@@ -75,6 +75,8 @@ For example, ask: “Wrap up and exit, then suggest how I could list the branche
 
 Start an interactive `ompi` session with extensions enabled and `ai-exit-detection` on. Ask “Wrap up and exit, then start `ompi` in my `omp-tab-tether` checkout.” Review the resolved directory and approve the switch. After the final reply and native teardown, the same terminal opens a **fresh conversation** there. Only the destination directory is passed to the launcher; no generated shell command is evaluated. The calling shell’s working directory does not change. The new session loads its normal extensions, so approve only a checkout you trust.
 
+If you ask to launch **with a handoff packet**, the assistant should explain that the launcher cannot pass it and keep this session open. You can still request a directory-only switch, then ask the new session to read the saved file. Approving the directory does not load the packet.
+
 As specified in [the checkout-switch request](https://github.com/klondikemarlen/omp-exit-command/issues/42), an unclear next action is only a suggestion. A clear checkout switch that fails is different: you asked to open a particular directory, so OMP stays open rather than silently dropping that step.
 
 Checkout switching requires [OMP Instance Control 3.2.0 or newer](https://github.com/klondikemarlen/omp-instance-control/blob/b08cb2e68a4269d80021659e170fb26a63582a67/CHANGELOG.md#320---2026-11-27), including its launcher and bundled adapter. Installing the controller as an OMP plugin alone does not make a plain `omp` session managed. Cancelling, an invalid destination, or a launcher that refuses the switch leaves the session open. A new standalone `exit` still goes directly to native exit.
