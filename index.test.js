@@ -358,7 +358,8 @@ test("when a checkout switch is approved, the canonical path is shown literally 
   assert.equal(confirmations.length, 1)
   const [[title, detail, options]] = confirmations
   assert.equal(title, "Open a fresh ompi session?")
-  assert.equal(detail, directory)
+  assert.ok(detail.includes(`Directory: ${directory}\n`))
+  assert.match(detail, /no handoff packet or conversation is passed/i)
   assert.equal(options.initialIndex, 1)
   assert.equal(options.signal.aborted, false)
   assert.deepEqual(launcherCalls, [])
