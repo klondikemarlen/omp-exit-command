@@ -90,14 +90,14 @@ const EXIT_COMMAND_PATTERN = new RegExp(
   "i"
 )
 
-// Keep separator whitespace outside a prompt capture ending in a non-whitespace character.
-// Overlapping whitespace captures can block the input hook on large pasted prompts.
+// End the prompt prefix at a non-whitespace character before matching separator whitespace.
+// Otherwise large pasted prompts can spend excessive time backtracking.
 const PROMPT_EXIT_PATTERNS = [EXIT_DIRECTIVE, CONVERSATIONAL_EXIT_DIRECTIVE].flatMap(
   (directive) => [
-    new RegExp(`^(.*?\\S)\\s*[,;]\\s*${directive}[.!?]*$`, "is"),
-    new RegExp(`^(.+?)[.!?]\\s+${directive}[.!?]*$`, "is"),
-    new RegExp(`^(.*?\\S)\\s+(?:and\\s+)?then\\s+${directive}[.!?]*$`, "is"),
-    new RegExp(`^(.*?\\S)\\s+and\\s+${directive}[.!?]*$`, "is"),
+    new RegExp(`^.*?\\S\\s*[,;]\\s*${directive}[.!?]*$`, "is"),
+    new RegExp(`^.+?[.!?]\\s+${directive}[.!?]*$`, "is"),
+    new RegExp(`^.*?\\S\\s+(?:and\\s+)?then\\s+${directive}[.!?]*$`, "is"),
+    new RegExp(`^.*?\\S\\s+and\\s+${directive}[.!?]*$`, "is"),
   ]
 )
 
